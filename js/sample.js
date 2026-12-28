@@ -44,6 +44,12 @@ export function sampleState() {
     if (headache || (since != null && since < 2 && r() < 0.6)) day.meds.push(meds[4]);
     if (day.meds.includes(meds[1])) { const x = r(); if (x < 0.12) { day.amt[meds[1]] = -1; mood -= 0.7; } else if (x < 0.2) day.amt[meds[1]] = 1; }
     if (i === changeDay) day.changes.push({ id: uid(), medId: meds[0], note: 'dose raised' });
+    const asleep = Math.max(3, day.sleepH - 0.2 + gauss() * 0.2);
+    day.watch = { sleepH: Math.round(asleep * 100) / 100, awakeH: Math.round(Math.max(0.05, 0.35 + (nightSweat ? 0.5 : 0) + gauss() * 0.15) * 100) / 100,
+      deepH: Math.round(asleep * (0.14 + gauss() * 0.02) * 100) / 100, remH: Math.round(asleep * (0.22 + gauss() * 0.03) * 100) / 100,
+      rhr: Math.round(60 + (pre ? 3 : 0) + (alcoholYesterday ? 4 : 0) + gauss() * 2), hrv: Math.round(44 - (pre ? 5 : 0) - (alcoholYesterday ? 8 : 0) - 2 * (day.stress - 3) + gauss() * 4),
+      temp: Math.round((36.2 + (next != null && next - i <= 13 ? 0.3 : 0) + gauss() * 0.1) * 100) / 100, tempUnit: 'C',
+      exMin: Math.max(0, Math.round((exercise ? 42 : 9) + gauss() * 7)), steps: Math.max(900, Math.round((exercise ? 9800 : 5600) + gauss() * 1500)) };
     const count = r() < 0.2 ? 0 : (r() < 0.5 ? 1 : 2);
     for (let k = 0; k < count; k++) {
       const m = Math.max(1, Math.min(5, Math.round(mood + gauss() * (pre ? 0.9 : 0.4))));

@@ -3,8 +3,9 @@ import { todayStr, addDays, toNum, fromNum, fmt, shortDate, nowTime } from './da
 import { analyse, buildSeries, CONF_LABEL, f1 } from './insights.js';
 import { drawChart, trendChart, wireCharts } from './charts.js';
 import { sampleState } from './sample.js';
+import { parseHealth, mergeHealth, describeImport } from './health.js';
 
-const VERSION = '1.1';
+const VERSION = '1.2';
 const MOOD_WORD = ['', 'Rough', 'Low', 'Okay', 'Good', 'Great'];
 const FLOW = ['None', 'Spotting', 'Light', 'Medium', 'Heavy'];
 const LISTS = {
@@ -36,6 +37,7 @@ function mutDay(fn) {
 let toastTimer;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1800); }
 const hours = h => `${Math.floor(h)}${h % 1 ? '½' : ''} hours`;
+const hm = h => { const m = Math.round(h * 60); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
 const toggle = (arr, id) => { const i = arr.indexOf(id); if (i < 0) arr.push(id); else arr.splice(i, 1); };
 
 /* ---------- pieces shared by screens ---------- */
@@ -160,8 +162,23 @@ function medsBlock(d) {
   return h + '</section>';
 }
 
+function watchBlock(d, S) {
+  const w = d.watch; if (!w) return '';
+  const row = S.byN.get(toNum(ui.date)), dev = row && row.w.tempDev, facts = [];
+  if (w.sleepH != null) facts.push(['Asleep', hm(w.sleepH)]);
+  if (w.deepH != null) facts.push(['Deep sleep', hm(w.deepH)]);
+  if (w.remH != null) facts.push(['REM sleep', hm(w.remH)]);
+  if (w.awakeH != null) facts.push(['Awake in the night', hm(w.awakeH)]);
+  if (w.rhr != null) facts.push(['Resting heart rate', `${w.rhr} bpm`]);
+  if (w.hrv != null) facts.push(['Heart rate variability', `${w.hrv} ms`]);
+  if (w.temp != null) facts.push(['Wrist temperature', dev != null ? `${Math.abs(dev).toFixed(1)}° ${dev >= 0 ? 'above' : 'below'} your usual` : `${w.temp.toFixed(1)}°${w.tempUnit || ''}`]);
+  if (w.exMin != null) facts.push(['Exercise', `${w.exMin} min`]);
+  if (w.steps != null) facts.push(['Steps', w.steps.toLocaleString()]);
+  return facts.length ? `<section class="block"><h2>From your watch</h2><dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></section>` : '';
+}
+
 function viewToday() {
-  const d = getDay(ui.date), today = todayStr(), isToday = ui.date === today, S = results().series;
+  const d = getDay(ui.date), today = todayStr(), isToday = ui.date === today, S = results().series, watch = d.watch || {};
   return `<header class="day-head">
       <button class="nav-btn" data-act="shift-day" data-k="-1" aria-label="Previous day">&lsaquo;</button>
       <div><h1>${isToday ? 'Today' : fmt(ui.date, { weekday: 'long' })}</h1><p class="sub">${fmt(ui.date, { weekday: isToday ? 'long' : undefined, day: 'numeric', month: 'long', year: ui.date.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric' })}</p></div>
@@ -172,8 +189,10 @@ function viewToday() {
     ${composer(isToday)}${checkinList(d)}
     <section class="block"><h2>Bleeding</h2><div class="seg" role="radiogroup" aria-label="Bleeding">${FLOW.map((l, i) => `<button class="${d.flow === i ? 'on' : ''}" role="radio" aria-checked="${d.flow === i}" data-act="flow" data-v="${i}">${l}</button>`).join('')}</div></section>
     <section class="block"><h2>${isToday ? 'Last night’s sleep' : 'Sleep the night before'}</h2>
-      <div class="stepper"><button data-act="sleep" data-k="-0.5" aria-label="Half an hour less">&minus;</button><output>${d.sleepH == null ? 'Not logged' : hours(d.sleepH)}</output><button data-act="sleep" data-k="0.5" aria-label="Half an hour more">+</button>${d.sleepH == null ? '' : `<button class="link" data-act="sleep-clear">Clear</button>`}</div>
+      <div class="stepper"><button data-act="sleep" data-k="-0.5" aria-label="Half an hour less">&minus;</button><output>${d.sleepH != null ? hours(d.sleepH) : (watch.sleepH != null ? hm(watch.sleepH) : 'Not logged')}</output><button data-act="sleep" data-k="0.5" aria-label="Half an hour more">+</button>${d.sleepH == null ? '' : `<button class="link" data-act="sleep-clear">${watch.sleepH != null ? 'Use watch value' : 'Clear'}</button>`}</div>
+      ${d.sleepH == null && watch.sleepH != null ? '<p class="hint">Filled in from your watch. Use the buttons if it got the night wrong.</p>' : ''}
       ${scale('sleepQ', 'Quality', d.sleepQ, 'poor', 'great')}</section>
+    ${watchBlock(d, S)}
     <section class="block"><h2>Energy and stress</h2>${scale('energy', 'Energy', d.energy, 'drained', 'full')}${scale('stress', 'Stress', d.stress, 'calm', 'maxed out')}</section>
     <section class="block"><h2>Body</h2>${chips('symptoms', d.symptoms, 'tag')}</section>
     <section class="block"><h2>${isToday ? 'Today included' : 'The day included'}</h2>${chips('factors', d.factors, 'tag')}</section>
@@ -257,7 +276,7 @@ function viewInsights() {
     : `<section class="block plain"><p class="say">Nothing stands out yet.</p><p class="soft">That can mean your mood has been steady, or that there are not enough days on each side of a comparison. Keep logging.</p></section>`;
   if (A.needPeriods) h += `<section class="block plain"><p class="soft">Cycle comparisons need two logged periods. Mark bleeding as Light or heavier on the days it happens.</p></section>`;
   if (A.noLink.length) h += `<section class="block plain"><h2>No clear link so far</h2><p class="soft">${esc(A.noLink.join(', '))}.</p></section>`;
-  if (A.gathering.length) h += `<section class="block plain"><h2>Not enough days yet</h2><p class="soft">${esc(A.gathering.join(', '))}. Each needs at least 4 days with and 4 days without.</p></section>`;
+  if (A.gathering.length) h += `<section class="block plain"><h2>Not enough days yet</h2><p class="soft">${esc(A.gathering.join(', '))}. Each needs more days on both sides of the comparison.</p></section>`;
   h += `<p class="foot">These are patterns in what you logged, not proof of cause and not medical advice. Things that happen together cannot be fully pulled apart, and small numbers of days can mislead.</p>`;
   return h;
 }
@@ -281,6 +300,23 @@ function medEditor() {
     <form class="add-form wrap" data-form="add-setting-med"><input name="label" placeholder="${LISTS.meds.ph}" maxlength="40" autocomplete="off" enterkeyhint="done" aria-label="${LISTS.meds.ph}">${pick('am', 'name="when"')}<button type="submit" class="btn small">Add</button></form></details>`;
 }
 
+const HOWTO = `<details class="howto"><summary>How to set up the Shortcut</summary>
+  <p class="soft">You build this once in Apple's Shortcuts app. Wording can differ a little between iOS versions.</p>
+  <ol>
+    <li>Open <b>Shortcuts</b>, tap <b>+</b>, and name the new shortcut <b>My Rhythm health</b>.</li>
+    <li>Add the action <b>Find Health Samples</b>. Set the type to <b>Sleep</b>. Add a filter: <b>Start Date</b> is in the last <b>14 days</b>.</li>
+    <li>Add the action <b>Add to Variable</b> and name the variable <b>Samples</b>.</li>
+    <li>Repeat steps 2 and 3 for each of these types, always adding to <b>Samples</b>: <b>Resting Heart Rate</b>, <b>Heart Rate Variability</b>, <b>Wrist Temperature</b>, <b>Exercise Minutes</b>, <b>Steps</b>. For Exercise Minutes and Steps only, also set <b>Group by</b> to <b>Day</b>. Skip any type your phone does not list.</li>
+    <li>Add <b>Repeat with Each</b> and set it to repeat over <b>Samples</b>.</li>
+    <li>Inside the repeat, add a <b>Text</b> action with five pieces separated by the | character:<br><code>Type|Start Date|End Date|Value|Unit</code><br>Each piece is the <b>Repeat Item</b> variable: tap it and choose that detail. For both dates, set the date format to <b>ISO 8601</b> and switch on <b>Include ISO 8601 Time</b>.</li>
+    <li>After <b>End Repeat</b>, add <b>Combine Text</b>: combine <b>Repeat Results</b> with <b>New Lines</b>.</li>
+    <li>Add <b>Save File</b>. Switch off <b>Ask Where to Save</b>, set the name to <b>my-rhythm-health.txt</b>, and switch on <b>Overwrite If File Exists</b>.</li>
+    <li>Run it. Allow access to Health when asked. The first run can take up to a minute.</li>
+    <li>Back here, tap <b>Import the health file</b> and pick <b>my-rhythm-health.txt</b> from the Shortcuts folder in Files.</li>
+  </ol>
+  <p class="soft">To have the file refresh by itself, open the Automation tab in Shortcuts, add a <b>Time of Day</b> automation for each morning, choose <b>Run Immediately</b>, and have it run this shortcut. You still tap Import here to bring it in.</p>
+</details>`;
+
 function viewSettings() {
   let h = `<header class="page-head"><h1>Settings</h1></header>
     <section class="block plain"><h2>What you track</h2><p class="soft">Rename anything by typing over it. Hiding an item keeps its history and takes it off the daily screen.</p>
@@ -292,6 +328,13 @@ function viewSettings() {
       <div class="stack"><button class="btn" data-act="backup">Save a backup file</button>
       <label class="btn quiet file">Restore from a backup file<input type="file" accept=".json,application/json" data-file="restore"></label>
       <button class="btn quiet" data-act="csv">Export as a spreadsheet</button></div></section>
+    <section class="block plain"><h2>Apple Watch data</h2>
+      <p class="soft">${state.meta.lastImport ? `${esc(state.meta.lastImport.text)} Last import: ${fmt(state.meta.lastImport.date, { day: 'numeric', month: 'long' })}.` : 'Bring in sleep, heart rate, wrist temperature and activity from Apple Health. A Shortcut on this phone writes them to a file, and you import the file here. Nothing is sent anywhere.'}</p>
+      ${state.meta.lastImport && state.meta.lastImport.sample ? `<p class="soft">A line that could not be read: <code>${esc(state.meta.lastImport.sample)}</code></p>` : ''}
+      <div class="stack"><label class="btn file">Import the health file<input type="file" accept=".txt,.csv,text/plain" data-file="health"></label>
+      <button class="btn quiet" data-act="paste-health">Paste it from the clipboard instead</button></div>
+      ${HOWTO}
+      ${Object.values(state.days).some(d => d.watch) ? `<button class="link" data-act="clear-health">Remove all imported watch data</button>` : ''}</section>
     <section class="block plain"><h2>Sample data</h2><p class="soft">See how Insights looks with five months of invented entries. Your own entries stay as they are.</p><button class="btn quiet" data-act="demo-on">Explore with sample data</button></section>
     <section class="block plain"><h2>Start over</h2><button class="btn danger" data-act="wipe">Delete all my entries</button></section>
     <p class="foot">My Rhythm ${VERSION}</p>`;
@@ -328,15 +371,17 @@ async function deliver(filename, text, type) {
 function toCsv() {
   const name = (kind, ids) => ids.map(id => (state.settings[kind].find(x => x.id === id) || {}).label).filter(Boolean).join('; ');
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const head = ['Date', 'Average mood', 'Lowest', 'Highest', 'Check-ins', 'Feelings', 'Bleeding', 'Sleep hours', 'Sleep quality', 'Energy', 'Stress', 'Symptoms', 'In the day', 'Taken', 'Dose changes', 'Notes'];
+  const head = ['Date', 'Average mood', 'Lowest', 'Highest', 'Check-ins', 'Feelings', 'Bleeding', 'Sleep hours', 'Sleep quality', 'Energy', 'Stress', 'Symptoms', 'In the day', 'Taken', 'Dose changes', 'Notes',
+    'Watch: asleep (h)', 'Watch: awake (h)', 'Watch: deep (h)', 'Watch: REM (h)', 'Resting heart rate', 'Heart rate variability (ms)', 'Wrist temperature', 'Exercise (min)', 'Steps'];
   const S = buildSeries(state), lines = [head.map(q).join(',')];
   for (const r of S.rows) {
     const d = state.days[r.date];
-    lines.push([r.date, r.mood == null ? '' : f1(r.mood), r.lo ?? '', r.hi ?? '', r.checkins, name('feelings', [...r.feelings]), FLOW[d.flow], d.sleepH ?? '', d.sleepQ ?? '', d.energy ?? '', d.stress ?? '',
+    lines.push([r.date, r.mood == null ? '' : f1(r.mood), r.lo ?? '', r.hi ?? '', r.checkins, name('feelings', [...r.feelings]), FLOW[d.flow], r.sleepH ?? '', d.sleepQ ?? '', d.energy ?? '', d.stress ?? '',
       name('symptoms', d.symptoms), name('factors', d.factors),
       d.meds.map(id => { const m = state.settings.meds.find(x => x.id === id); return m ? m.label + ({ '-1': ' (less)', 1: ' (more)' }[d.amt[id]] || '') : null; }).filter(Boolean).join('; '),
       d.changes.map(c => `${(state.settings.meds.find(m => m.id === c.medId) || {}).label || ''} ${c.note || ''}`.trim()).join('; '),
-      [d.note, ...d.checkins.map(c => c.note)].filter(Boolean).join(' | ')].map(q).join(','));
+      [d.note, ...d.checkins.map(c => c.note)].filter(Boolean).join(' | '),
+      ...['sleepH', 'awakeH', 'deepH', 'remH', 'rhr', 'hrv', 'temp', 'exMin', 'steps'].map(k => (d.watch || {})[k] ?? '')].map(q).join(','));
   }
   return lines.join('\r\n');
 }
@@ -364,7 +409,7 @@ const actions = {
   'edit-checkin'(el) { const c = getDay(ui.date).checkins.find(x => x.id === el.dataset.id); if (c) { ui.draft = { mood: c.mood, feelings: [...c.feelings], note: c.note || '', t: c.t, editId: c.id }; render(); scrollTo(0, 0); } },
   'del-checkin'(el) { if (confirm('Remove this check-in?')) { mutDay(d => { d.checkins = d.checkins.filter(c => c.id !== el.dataset.id); }); if (ui.draft.editId === el.dataset.id) ui.draft = newDraft(); render(); } },
   'flow'(el) { mutDay(d => { d.flow = Number(el.dataset.v); }); render(); },
-  'sleep'(el) { mutDay(d => { d.sleepH = d.sleepH == null ? 7 : Math.max(0, Math.min(14, d.sleepH + Number(el.dataset.k))); }); render(); },
+  'sleep'(el) { mutDay(d => { const w = d.watch && d.watch.sleepH, base = d.sleepH ?? (w != null ? Math.round(w * 2) / 2 : null); d.sleepH = base == null ? 7 : Math.max(0, Math.min(14, base + Number(el.dataset.k))); }); render(); },
   'sleep-clear'() { mutDay(d => { d.sleepH = null; }); render(); },
   'scale'(el) { const k = el.dataset.key, v = Number(el.dataset.v); mutDay(d => { d[k] = d[k] === v ? null : v; }); render(); },
   'tag'(el) { mutDay(d => toggle(d[el.dataset.kind], el.dataset.id)); render(); },
@@ -393,6 +438,15 @@ const actions = {
     const ok = await deliver(`my-rhythm-backup-${todayStr()}.json`, JSON.stringify(state), 'application/json');
     if (ok) { state.meta.lastBackup = todayStr(); commit(); toast('Backup file made'); render(); }
   },
+  async 'paste-health'() {
+    try { importHealth(await navigator.clipboard.readText()); }
+    catch { alert('The clipboard could not be read. Use Import the health file instead.'); }
+  },
+  'clear-health'() {
+    if (!confirm('Remove all sleep, heart, temperature and activity data that came from your watch? Your own entries stay.')) return;
+    for (const [date, d] of Object.entries(state.days)) { delete d.watch; if (!dayHasContent(d)) delete state.days[date]; }
+    state.meta.lastImport = null; commit(); toast('Watch data removed'); render();
+  },
   async 'csv'() { await deliver(`my-rhythm-${todayStr()}.csv`, toCsv(), 'text/csv'); },
   'demo-on'() { real = state; state = sampleState(); demo = true; cache = null; ui.open.clear(); ui.date = todayStr(); ui.draft = newDraft(); ui.view = 'insights'; render(false); },
   'demo-off'() { state = real; real = null; demo = false; cache = null; ui.open.clear(); ui.date = todayStr(); ui.draft = newDraft(); render(false); },
@@ -403,6 +457,16 @@ const actions = {
   },
 };
 
+function importHealth(text) {
+  const parsed = parseHealth(text), summary = describeImport(parsed);
+  if (!summary) {
+    alert(parsed.lines ? `None of the ${parsed.lines} lines could be read as health data, so nothing was changed. The first unreadable line was:\n\n${parsed.sample}` : 'That file is empty, so nothing was changed.');
+    return;
+  }
+  mergeHealth(state, parsed, emptyDay);
+  state.meta.lastImport = { date: todayStr(), text: summary, sample: parsed.sample };
+  commit(); toast('Watch data imported'); rerenderKeepingOpen();
+}
 function gotoDate(date, keep = true) { ui.date = date; ui.draft = newDraft(); ui.changeForm = false; ui.adding = null; render(keep); }
 function rerenderKeepingOpen() {
   const open = [...document.querySelectorAll('details.editor')].map(d => d.open);
@@ -467,6 +531,9 @@ document.addEventListener('change', async e => {
       const next = normalise(JSON.parse(await t.files[0].text())), n = Object.keys(next.days).length;
       if (confirm(`Replace what is on this phone with the ${n} days in this backup?`)) { state = next; commit(); toast('Backup restored'); render(false); }
     } catch { alert('That file is not a My Rhythm backup, so nothing was changed.'); }
+    t.value = '';
+  } else if (t.dataset.file === 'health' && t.files[0]) {
+    importHealth(await t.files[0].text());
     t.value = '';
   }
 });

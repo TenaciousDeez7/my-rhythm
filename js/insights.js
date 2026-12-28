@@ -43,17 +43,24 @@ export function buildSeries(state) {
     const ms = (d.checkins || []).map(c => c.mood).filter(Boolean);
     const feelings = new Set();
     (d.checkins || []).forEach(c => (c.feelings || []).forEach(f => feelings.add(f)));
+    const w = { ...(d.watch || {}) };
     rows.push({
-      date, n: toNum(date),
+      date, n: toNum(date), w,
       mood: ms.length ? mean(ms) : null,
       lo: ms.length ? Math.min(...ms) : null, hi: ms.length ? Math.max(...ms) : null,
       swing: ms.length > 1 ? Math.max(...ms) - Math.min(...ms) : null,
       checkins: ms.length,
-      sleepH: d.sleepH ?? null, sleepQ: d.sleepQ ?? null, energy: d.energy ?? null, stress: d.stress ?? null,
+      sleepH: d.sleepH ?? (w.sleepH != null ? Math.round(w.sleepH * 10) / 10 : null), sleepQ: d.sleepQ ?? null, energy: d.energy ?? null, stress: d.stress ?? null,
       flow: d.flow || 0,
       symptoms: new Set(d.symptoms || []), factors: new Set(d.factors || []), meds: new Set(d.meds || []),
       feelings, changes: d.changes || [], amt: d.amt || {},
     });
+  }
+  // Wrist temperature only means something against the wearer's own recent nights.
+  const temps = [];
+  for (const r of rows) if (r.w.temp != null) {
+    if (temps.length >= 5) { const recent = temps.slice(-30).sort((a, b) => a - b); r.w.tempDev = r.w.temp - recent[Math.floor(recent.length / 2)]; }
+    temps.push(r.w.temp);
   }
   const starts = periodStarts(rows);
   let si = -1;
@@ -327,6 +334,43 @@ function medFindings(S, state, out) {
   return found;
 }
 
+const hm = h => { const m = Math.round(h * 60); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} minutes`; };
+const WATCH = [
+  ['awakeH', 'time awake in the night', hm],
+  ['deepH', 'deep sleep', hm],
+  ['remH', 'REM sleep', hm],
+  ['rhr', 'resting heart rate', v => `${Math.round(v)} beats a minute`],
+  ['hrv', 'heart rate variability', v => `${Math.round(v)} ms`],
+  ['tempDev', 'overnight wrist temperature', v => `${Math.abs(v).toFixed(1)}° ${v >= 0 ? 'above' : 'below'} your usual`],
+  ['exMin', 'exercise time', v => `${Math.round(v)} minutes`],
+  ['steps', 'step count', v => `${Math.round(v).toLocaleString()} steps`],
+];
+const BODY_NOTE = 'Heart rate, heart rate variability and wrist temperature shift with illness, alcohol, poor sleep and hormones, so they usually point toward a cause and are not one themselves.';
+
+// Watch measurements have no natural "high" or "low", so each is split by the wearer's own top and bottom third.
+function watchFindings(S, out) {
+  const found = [];
+  for (const [key, name, show] of WATCH) {
+    const rows = S.rows.filter(r => r.mood != null && r.w[key] != null);
+    if (!rows.length) continue;
+    const label = name.charAt(0).toUpperCase() + name.slice(1);
+    if (rows.length < 12) { out.gathering.push(label); continue; }
+    const vals = rows.map(r => r.w[key]).sort((a, b) => a - b);
+    const lowCut = vals[Math.floor(vals.length / 3)], highCut = vals[Math.floor(vals.length * 2 / 3)];
+    if (lowCut === highCut) { out.noLink.push(label); continue; }
+    const high = rows.filter(r => r.w[key] >= highCut), low = rows.filter(r => r.w[key] <= lowCut);
+    if (high.length < MIN_GROUP || low.length < MIN_GROUP) { out.gathering.push(label); continue; }
+    const w = welch(moods(high), moods(low)), conf = confOf(w.t);
+    if (!conf || Math.abs(w.diff) < MIN_DIFF) { out.noLink.push(label); continue; }
+    found.push({ id: `watch-${key}`, conf, score: Math.abs(w.t), days: rows.length,
+      sentence: `When your ${name} is in its highest third for you (${show(highCut)} or more), your mood averages ${gap(w)} than when it is in its lowest third ${pairNums(w)}.${overlapNote(S, high, low, w.diff)}`,
+      detail: ['rhr', 'hrv', 'tempDev'].includes(key) ? BODY_NOTE : 'Measured by your watch and brought in from Apple Health.',
+      chart: pairChart('Highest third', 'Lowest third', w.ma, w.mb),
+      table: pairTable(`Highest third (${show(highCut)} or more)`, `Lowest third (${show(lowCut)} or less)`, w) });
+  }
+  return found;
+}
+
 function weekdayFinding(S, out) {
   const rows = S.rows.filter(r => r.mood != null);
   const isWe = r => { const wd = new Date(r.n * 864e5).getUTCDay(); return wd === 0 || wd === 6; };
@@ -416,6 +460,7 @@ export function analyse(state) {
   add(scaleFinding(S, 'energy', 'Energy', out));
   tagFindings(S, state, out).forEach(add);
   medFindings(S, state, out).forEach(add);
+  watchFindings(S, out).forEach(add);
   add(weekdayFinding(S, out));
   changeFindings(S, state).forEach(add);
   add(rhythmFinding(S));

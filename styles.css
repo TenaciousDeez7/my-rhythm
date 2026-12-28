@@ -193,3 +193,14 @@ input[type=checkbox] { width: 22px; height: 22px; min-height: 0; padding: 0; fle
 .add-form.wrap select { flex: 1; width: auto; }
 .editor > .soft { margin: 0 0 12px; }
 .add-form.wrap input { flex: 1 1 100%; }
+
+/* watch readings and the Shortcut how-to */
+.facts { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.facts div { background: var(--wool); border-radius: 14px; padding: 9px 12px; }
+.facts dt { font-size: 13px; color: var(--soft); }
+.facts dd { margin: 0; font: 600 17px var(--serif); }
+.howto { margin-top: 10px; }
+.howto ol { padding-left: 22px; margin: 0 0 10px; font-size: 15px; }
+.howto li { margin-bottom: 10px; }
+code { font: 13.5px ui-monospace, Menlo, monospace; background: var(--wool); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+.block .stepper + .hint { margin: -6px 0 12px; }

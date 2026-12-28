@@ -19,6 +19,7 @@ Open the site in Safari, tap Share, then Add to Home Screen. Open it from the ne
 | `js/store.js` | Saving on the device; the default lists of feelings, symptoms and so on |
 | `js/insights.js` | The comparisons behind the Insights screen |
 | `js/charts.js` | Chart drawing |
+| `js/health.js` | Reads the health file made by a Shortcut (Apple Watch data) |
 | `js/sample.js` | Invented sample data for trying Insights |
 | `sw.js` | Offline support |
 

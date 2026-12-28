@@ -23,7 +23,7 @@ export function defaultState() {
       meds: [],
     },
     days: {},
-    meta: { created: todayStr(), lastBackup: null, hideInstall: false },
+    meta: { created: todayStr(), lastBackup: null, hideInstall: false, lastImport: null },
   };
 }
 
@@ -32,7 +32,7 @@ export const emptyDay = () => ({ flow: 0, sleepH: null, sleepQ: null, energy: nu
 
 export function dayHasContent(d) {
   return !!(d && (d.checkins.length || d.flow || d.sleepH != null || d.sleepQ || d.energy || d.stress ||
-    d.symptoms.length || d.factors.length || d.meds.length || d.changes.length || d.note));
+    d.symptoms.length || d.factors.length || d.meds.length || d.changes.length || d.note || d.watch));
 }
 
 // Fill in anything missing so older backups and future versions keep loading.

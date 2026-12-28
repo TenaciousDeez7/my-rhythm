@@ -1,7 +1,7 @@
 // Keeps the app working with no signal. Tries the network first so updates arrive on the next open.
 const CACHE = 'my-rhythm-v1';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/dates.js',
-  'js/insights.js', 'js/charts.js', 'js/sample.js', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+  'js/insights.js', 'js/charts.js', 'js/sample.js', 'js/health.js', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
