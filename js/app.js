@@ -1,11 +1,11 @@
-import { load, save, flush, defaultState, emptyDay, dayHasContent, normalise, uid, askToKeep } from './store.js';
+import { load, save, flush, defaultState, emptyDay, dayHasContent, normalise, uid, askToKeep, DEFAULT_COLORS } from './store.js';
 import { todayStr, addDays, toNum, fromNum, fmt, shortDate, nowTime } from './dates.js';
 import { analyse, buildSeries, CONF_LABEL, f1 } from './insights.js';
 import { drawChart, trendChart, wireCharts } from './charts.js';
 import { sampleState } from './sample.js';
 import { parseHealth, mergeHealth, describeImport } from './health.js';
 
-const VERSION = '1.3';
+const VERSION = '1.4';
 const MOOD_WORD = ['', 'Rough', 'Low', 'Okay', 'Good', 'Great'];
 const FLOW = ['None', 'Spotting', 'Light', 'Medium', 'Heavy'];
 const LISTS = {
@@ -40,6 +40,25 @@ const hours = h => `${Math.floor(h)}${h % 1 ? '½' : ''} hours`;
 const hm = h => { const m = Math.round(h * 60); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
 const toggle = (arr, id) => { const i = arr.indexOf(id); if (i < 0) arr.push(id); else arr.splice(i, 1); };
 
+/* ---------- colours ---------- */
+
+const INK = '#37222F', WOOL = '#FBF5EC';
+const COLOR_NAMES = [['m1', 'Rough'], ['m2', 'Low'], ['m3', 'Okay'], ['m4', 'Good'], ['m5', 'Great'], ['bleed', 'Bleeding'], ['body', 'Body'], ['day', 'Things in your day'], ['meds', 'Medications']];
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const mixHex = (a, b, t) => { const x = rgb(a), y = rgb(b); return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+const lum = hex => { const [r, g, b] = rgb(hex).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+const textOn = bg => contrast(INK, bg) >= contrast(WOOL, bg) ? INK : WOOL;
+// Push the chosen colours into the page, with readable text and a slightly darker edge for each.
+function applyColors() {
+  const c = { ...DEFAULT_COLORS, ...(state.settings.colors || {}) }, root = document.documentElement.style;
+  const set = (name, hex) => { root.setProperty(`--${name}`, hex); root.setProperty(`--on-${name}`, textOn(hex)); root.setProperty(`--edge-${name}`, mixHex(hex, INK, 0.3)); };
+  for (const k of ['m1', 'm2', 'm3', 'm4', 'm5']) set(k, c[k]);
+  set('body', c.body); set('day', c.day); set('meds', c.meds);
+  root.setProperty('--rose', c.bleed); // the drops on the calendar and the thread of days
+  [0.3, 0.5, 0.75, 1].forEach((t, i) => set(`bleed${i + 1}`, mixHex(WOOL, c.bleed, t))); // spotting is palest, heavy is the full colour
+}
+
 /* ---------- pieces shared by screens ---------- */
 
 function chips(kind, selected, act) {
@@ -47,12 +66,12 @@ function chips(kind, selected, act) {
   const add = ui.adding === kind
     ? `<form class="add-form" data-form="add-item" data-kind="${kind}"><input name="label" placeholder="${LISTS[kind].ph}" maxlength="40" autocomplete="off" enterkeyhint="done" aria-label="${LISTS[kind].ph}"><button type="submit" class="btn small">Add</button><button type="button" class="link" data-act="cancel-add">Cancel</button></form>`
     : `<button class="chip add" data-act="add-item" data-kind="${kind}">+ Add</button>`;
-  return `<div class="chips">${items.map(i => `<button class="chip${selected.includes(i.id) ? ' on' : ''}" aria-pressed="${selected.includes(i.id)}" data-act="${act}" data-kind="${kind}" data-id="${i.id}">${esc(i.label)}</button>`).join('')}${add}</div>`;
+  return `<div class="chips k-${kind}">${items.map(i => `<button class="chip${kind === 'feelings' ? ` t-${i.tone || 'neu'}` : ''}${selected.includes(i.id) ? ' on' : ''}" aria-pressed="${selected.includes(i.id)}" data-act="${act}" data-kind="${kind}" data-id="${i.id}">${esc(i.label)}</button>`).join('')}${add}</div>`;
 }
 
-function scale(key, label, val, lo, hi) {
+function scale(key, label, val, lo, hi, reverse = false) {
   return `<div class="scale"><span class="scale-label">${label}</span>
-    <div class="dots" role="radiogroup" aria-label="${label}, 1 is ${lo}, 5 is ${hi}">${[1, 2, 3, 4, 5].map(v => `<button class="${val === v ? 'on' : ''}" role="radio" aria-checked="${val === v}" data-act="scale" data-key="${key}" data-v="${v}">${v}</button>`).join('')}</div>
+    <div class="dots" role="radiogroup" aria-label="${label}, 1 is ${lo}, 5 is ${hi}">${[1, 2, 3, 4, 5].map(v => `<button class="${val === v ? `on v${reverse ? 6 - v : v}` : ''}" role="radio" aria-checked="${val === v}" data-act="scale" data-key="${key}" data-v="${v}">${v}</button>`).join('')}</div>
     <span class="scale-ends"><span>${lo}</span><span>${hi}</span></span></div>`;
 }
 
@@ -139,13 +158,13 @@ function medsBlock(d) {
     const open = !n || part || adding || ui.medOpen.has(w);
     h += `<div class="medgroup">`;
     h += n ? `<button class="group-btn${full ? ' on' : ''}" aria-pressed="${full}" data-act="meds-group" data-when="${w}"><b>${WHEN[w]}</b><span>${full ? (n === 1 ? 'Taken' : `All ${n} taken`) : part ? `${taken.length} of ${n} taken. Tap to mark all` : (n === 1 ? 'Tap when taken' : `Tap when all ${n} are taken`)}</span></button>` : `<h3>${WHEN[w]}</h3>`;
-    if (open) h += `<div class="chips">${items.map(m => medChip(m, d)).join('')}${medAdd(w)}</div>`;
+    if (open) h += `<div class="chips k-meds">${items.map(m => medChip(m, d)).join('')}${medAdd(w)}</div>`;
     h += amountRows(taken, d);
     if (n && !part && !adding) h += `<button class="link" data-act="meds-open" data-when="${w}" aria-expanded="${open}">${open ? 'Hide the list' : (full ? 'Skipped one? Open the list' : 'Open the list to add or untick')}</button>`;
     h += `</div>`;
   }
   const prn = inGroup('prn');
-  h += `<div class="medgroup"><h3>${WHEN.prn}</h3><div class="chips">${prn.map(m => medChip(m, d)).join('')}${medAdd('prn')}</div>${amountRows(prn.filter(m => d.meds.includes(m.id)), d)}</div>`;
+  h += `<div class="medgroup"><h3>${WHEN.prn}</h3><div class="chips k-meds">${prn.map(m => medChip(m, d)).join('')}${medAdd('prn')}</div>${amountRows(prn.filter(m => d.meds.includes(m.id)), d)}</div>`;
   if (live.length) {
     if (!ui.changeForm) h += `<div class="row"><button class="btn small quiet" data-act="change-open">Note a lasting dose change</button></div>`;
     else {
@@ -193,13 +212,13 @@ function viewToday() {
     ${ribbon(S)}
     <p class="cycle-line">${cycleLine(S)}${isToday ? '' : ` <button class="link" data-act="go-date" data-date="${today}">Back to today</button>`}</p>
     ${composer(isToday)}${checkinList(d)}
-    <section class="block"><h2>Bleeding</h2><div class="seg" role="radiogroup" aria-label="Bleeding">${FLOW.map((l, i) => `<button class="${d.flow === i ? 'on' : ''}" role="radio" aria-checked="${d.flow === i}" data-act="flow" data-v="${i}">${l}</button>`).join('')}</div></section>
+    <section class="block"><h2>Bleeding</h2><div class="seg flow" role="radiogroup" aria-label="Bleeding">${FLOW.map((l, i) => `<button class="${d.flow === i ? `on b${i}` : ''}" role="radio" aria-checked="${d.flow === i}" data-act="flow" data-v="${i}">${l}</button>`).join('')}</div></section>
     <section class="block"><h2>${isToday ? 'Last night’s sleep' : 'Sleep the night before'}</h2>
       <div class="stepper"><button data-act="sleep" data-k="-0.5" aria-label="Half an hour less">&minus;</button><output>${d.sleepH != null ? hours(d.sleepH) : (watch.sleepH != null ? hm(watch.sleepH) : 'Not logged')}</output><button data-act="sleep" data-k="0.5" aria-label="Half an hour more">+</button>${d.sleepH == null ? '' : `<button class="link" data-act="sleep-clear">${watch.sleepH != null ? 'Use watch value' : 'Clear'}</button>`}</div>
       ${d.sleepH == null && watch.sleepH != null ? '<p class="hint">Filled in from your watch. Use the buttons if it got the night wrong.</p>' : ''}
       ${sleepFacts(watch)}
       ${scale('sleepQ', 'Quality', d.sleepQ, 'poor', 'great')}</section>
-    <section class="block"><h2>Energy and stress</h2>${scale('energy', 'Energy', d.energy, 'drained', 'full')}${scale('stress', 'Stress', d.stress, 'calm', 'maxed out')}</section>
+    <section class="block"><h2>Energy and stress</h2>${scale('energy', 'Energy', d.energy, 'drained', 'full')}${scale('stress', 'Stress', d.stress, 'calm', 'maxed out', true)}</section>
     <section class="block"><h2>Body</h2>${chips('symptoms', d.symptoms, 'tag')}</section>
     <section class="block"><h2>${isToday ? 'Today included' : 'The day included'}</h2>${chips('factors', d.factors, 'tag')}</section>
     ${bodyBlock(d, S)}
@@ -291,7 +310,8 @@ function viewInsights() {
 /* ---------- Settings ---------- */
 
 function listEditor(kind) {
-  const rows = state.settings[kind].map(i => `<li class="${i.archived ? 'off' : ''}"><input value="${esc(i.label)}" data-rename="${kind}" data-id="${i.id}" maxlength="40" aria-label="Name" autocomplete="off"><button class="link" data-act="archive" data-kind="${kind}" data-id="${i.id}">${i.archived ? 'Show' : 'Hide'}</button></li>`).join('');
+  const tone = i => kind !== 'feelings' ? '' : `<select data-tone="${i.id}" aria-label="Kind of feeling">${[['neg', 'Unpleasant'], ['neu', 'Neutral'], ['pos', 'Pleasant']].map(([k, l]) => `<option value="${k}"${(i.tone || 'neu') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  const rows = state.settings[kind].map(i => `<li class="${kind === 'feelings' ? 'med-row' : ''}${i.archived ? ' off' : ''}"><input value="${esc(i.label)}" data-rename="${kind}" data-id="${i.id}" maxlength="40" aria-label="Name" autocomplete="off"><button class="link" data-act="archive" data-kind="${kind}" data-id="${i.id}">${i.archived ? 'Show' : 'Hide'}</button>${tone(i)}</li>`).join('');
   return `<details class="editor"><summary>${LISTS[kind].title}<span class="soft">${state.settings[kind].filter(i => !i.archived).length} showing</span></summary>
     <ul>${rows}</ul>
     <form class="add-form" data-form="add-setting" data-kind="${kind}"><input name="label" placeholder="${LISTS[kind].ph}" maxlength="40" autocomplete="off" enterkeyhint="done" aria-label="${LISTS[kind].ph}"><button type="submit" class="btn small">Add</button></form></details>`;
@@ -327,7 +347,10 @@ const HOWTO = `<details class="howto"><summary>How to set up the Shortcut</summa
 function viewSettings() {
   let h = `<header class="page-head"><h1>Settings</h1></header>
     <section class="block plain"><h2>What you track</h2><p class="soft">Rename anything by typing over it. Hiding an item keeps its history and takes it off the daily screen.</p>
-    ${['feelings', 'symptoms', 'factors'].map(listEditor).join('')}${medEditor()}</section>`;
+    ${['feelings', 'symptoms', 'factors'].map(listEditor).join('')}${medEditor()}</section>
+    <section class="block plain"><h2>Colours</h2><p class="soft">Tap a swatch to change it. Bleeding uses lighter shades of its colour for lighter flow. Feelings follow the mood colours: pleasant ones take Good, unpleasant ones take Low.</p>
+    <div class="swatches">${COLOR_NAMES.map(([k, l]) => `<label><input type="color" data-color="${k}" value="${esc((state.settings.colors || DEFAULT_COLORS)[k])}"><span>${l}</span></label>`).join('')}</div>
+    <button class="link" data-act="reset-colors">Go back to the original colours</button></section>`;
   if (demo) return h + `<section class="block plain"><h2>Sample data</h2><p class="soft">Changes made here are thrown away when you leave.</p><button class="btn" data-act="demo-off">Leave sample data</button></section>`;
   const last = state.meta.lastBackup, logged = Object.keys(state.days).length;
   h += `<section class="block plain"><h2>Your entries</h2>
@@ -353,6 +376,7 @@ function viewSettings() {
 const VIEWS = { today: viewToday, calendar: viewCalendar, insights: viewInsights, settings: viewSettings };
 function render(keepScroll = true) {
   const y = scrollY;
+  applyColors();
   $('#banner').innerHTML = banners();
   $('#view').innerHTML = VIEWS[ui.view]();
   document.querySelectorAll('#tabs button').forEach(b => { const on = b.dataset.view === ui.view; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -440,6 +464,7 @@ const actions = {
   'range'(el) { ui.range = Number(el.dataset.v); render(); },
   'toggle-finding'(el) { const id = el.dataset.id; if (ui.open.has(id)) ui.open.delete(id); else ui.open.add(id); render(); },
   'archive'(el) { const it = state.settings[el.dataset.kind].find(i => i.id === el.dataset.id); it.archived = !it.archived; commit(); rerenderKeepingOpen(); },
+  'reset-colors'() { state.settings.colors = { ...DEFAULT_COLORS }; commit(); toast('Original colours restored'); rerenderKeepingOpen(); },
   'hide-install'() { state.meta.hideInstall = true; commit(); render(); },
   async 'backup'() {
     const ok = await deliver(`my-rhythm-backup-${todayStr()}.json`, JSON.stringify(state), 'application/json');
@@ -455,7 +480,7 @@ const actions = {
     state.meta.lastImport = null; commit(); toast('Watch data removed'); render();
   },
   async 'csv'() { await deliver(`my-rhythm-${todayStr()}.csv`, toCsv(), 'text/csv'); },
-  'demo-on'() { real = state; state = sampleState(); demo = true; cache = null; ui.open.clear(); ui.date = todayStr(); ui.draft = newDraft(); ui.view = 'insights'; render(false); },
+  'demo-on'() { real = state; state = sampleState(); state.settings.colors = { ...real.settings.colors }; demo = true; cache = null; ui.open.clear(); ui.date = todayStr(); ui.draft = newDraft(); ui.view = 'insights'; render(false); },
   'demo-off'() { state = real; real = null; demo = false; cache = null; ui.open.clear(); ui.date = todayStr(); ui.draft = newDraft(); render(false); },
   'wipe'() {
     if (!confirm('Delete every entry on this phone? This cannot be undone unless you have a backup file.')) return;
@@ -521,7 +546,8 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.draft) ui.draft[t.dataset.draft] = t.value;
+  if (t.dataset.color) { state.settings.colors[t.dataset.color] = t.value; applyColors(); commit(); }
+  else if (t.dataset.draft) ui.draft[t.dataset.draft] = t.value;
   else if (t.dataset.day) mutDay(d => { d[t.dataset.day] = t.value; });
 });
 document.addEventListener('change', async e => {
@@ -529,6 +555,8 @@ document.addEventListener('change', async e => {
   if (t.dataset.rename) {
     const it = state.settings[t.dataset.rename].find(i => i.id === t.dataset.id), v = t.value.trim();
     if (v) { it.label = v; commit(); toast('Renamed'); } else t.value = it.label;
+  } else if (t.dataset.tone) {
+    state.settings.feelings.find(f => f.id === t.dataset.tone).tone = t.value; commit();
   } else if (t.dataset.medWhen) {
     state.settings.meds.find(m => m.id === t.dataset.medWhen).when = t.value; commit(); toast('Moved');
   } else if (t.dataset.medVaries) {

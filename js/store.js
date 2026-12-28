@@ -5,6 +5,10 @@ const DB = 'my-rhythm', STORE = 'kv', KEY = 'state', LS = 'my-rhythm-state';
 export const uid = () => Math.random().toString(36).slice(2, 10);
 const item = (label, extra = {}) => ({ id: uid(), label, ...extra });
 
+// Colours the wearer can change in Settings. m1 to m5 are the mood scale from Rough to Great.
+export const DEFAULT_COLORS = { m1: '#C68A2E', m2: '#DDB56D', m3: '#C4B8AB', m4: '#B5CDA3', m5: '#7FA772',
+  bleed: '#B8505F', body: '#E2BD74', day: '#EBD89B', meds: '#A3C4D6' };
+
 export function defaultState() {
   return {
     v: 1,
@@ -21,6 +25,7 @@ export function defaultState() {
       factors: ['Exercise', 'Time outdoors', 'Social time', 'Alcohol', 'Extra caffeine', 'Hard work day',
         'Conflict', 'Skipped meals', 'Travel'].map(l => item(l)),
       meds: [],
+      colors: { ...DEFAULT_COLORS },
     },
     days: {},
     meta: { created: todayStr(), lastBackup: null, hideInstall: false, lastImport: null },
@@ -42,6 +47,7 @@ export function normalise(s) {
   for (const k of ['feelings', 'symptoms', 'factors', 'meds']) if (!Array.isArray(s.settings[k])) s.settings[k] = base.settings[k];
   // Each medication belongs to a time of day: am, pm, or prn (as needed).
   for (const m of s.settings.meds) if (!['am', 'pm', 'prn'].includes(m.when)) m.when = 'am';
+  s.settings.colors = { ...DEFAULT_COLORS, ...(s.settings.colors || {}) };
   s.meta = { ...base.meta, ...(s.meta || {}) };
   for (const date of Object.keys(s.days)) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { delete s.days[date]; continue; }
