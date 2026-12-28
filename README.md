@@ -24,3 +24,7 @@ Open the site in Safari, tap Share, then Add to Home Screen. Open it from the ne
 | `sw.js` | Offline support |
 
 There is no build step. Edit a file, push, and the app picks the change up the next time it opens with a connection.
+
+## Second copy
+
+`second/` is a separate, frozen copy of the app served at `/second/`. Changes to the main app do not reach it. To update it, copy the main files into it again, keeping the two names at the top of `second/js/store.js` and the cache name in `second/sw.js`.
