@@ -4,7 +4,7 @@ import { analyse, buildSeries, CONF_LABEL, f1 } from './insights.js';
 import { drawChart, trendChart, wireCharts } from './charts.js';
 import { sampleState } from './sample.js';
 
-const VERSION = '1.0';
+const VERSION = '1.1';
 const MOOD_WORD = ['', 'Rough', 'Low', 'Okay', 'Good', 'Great'];
 const FLOW = ['None', 'Spotting', 'Light', 'Medium', 'Heavy'];
 const LISTS = {
@@ -13,11 +13,12 @@ const LISTS = {
   factors: { title: 'Things in your day', ph: 'New thing to track' },
   meds: { title: 'Medications and supplements', ph: 'Name, as you call it' },
 };
-const MED_IDEAS = ['HRT', 'Contraceptive pill', 'Antidepressant', 'Magnesium', 'Vitamin D', 'Iron'];
+const WHEN = { am: 'Morning', pm: 'Evening', prn: 'As needed' };
+const AMOUNT = [[-1, 'Less'], [0, 'Usual'], [1, 'More']];
 
 let real = null, state = null, demo = false, cache = null, seenToday = todayStr();
 const newDraft = () => ({ mood: null, feelings: [], note: '', t: null, editId: null });
-const ui = { view: 'today', date: todayStr(), month: null, draft: newDraft(), adding: null, open: new Set(), range: 90, changeForm: false };
+const ui = { view: 'today', date: todayStr(), month: null, draft: newDraft(), adding: null, open: new Set(), medOpen: new Set(), range: 90, changeForm: false };
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -108,26 +109,53 @@ function checkinList(d) {
     <button class="link" data-act="edit-checkin" data-id="${c.id}">Edit</button><button class="link" data-act="del-checkin" data-id="${c.id}">Remove</button></li>`).join('')}</ul>`;
 }
 
+function medChip(m, d) {
+  const on = d.meds.includes(m.id);
+  return `<button class="chip${on ? ' on' : ''}" aria-pressed="${on}" data-act="med-tag" data-id="${m.id}">${esc(m.label)}</button>`;
+}
+function medAdd(when) {
+  return ui.adding === `meds:${when}`
+    ? `<form class="add-form" data-form="add-med" data-when="${when}"><input name="label" placeholder="Name, as you call it" maxlength="40" autocomplete="off" enterkeyhint="next" aria-label="Name of a medication, ${WHEN[when].toLowerCase()}"><button type="submit" class="btn small">Add</button><button type="button" class="link" data-act="cancel-add">Done</button></form>`
+    : `<button class="chip add" data-act="add-med" data-when="${when}">+ Add</button>`;
+}
+// For anything whose amount changes from day to day: asked only on days it was taken.
+function amountRows(items, d) {
+  return items.filter(m => m.varies).map(m => {
+    const v = (d.amt || {})[m.id] || 0;
+    return `<div class="vary"><span>${esc(m.label)} amount</span><div class="seg" role="radiogroup" aria-label="Amount of ${esc(m.label)}">${AMOUNT.map(([k, l]) => `<button class="${v === k ? 'on' : ''}" role="radio" aria-checked="${v === k}" data-act="med-amt" data-id="${m.id}" data-v="${k}">${l}</button>`).join('')}</div></div>`;
+  }).join('');
+}
+
 function medsBlock(d) {
-  const list = state.settings.meds;
+  const all = state.settings.meds, live = all.filter(m => !m.archived);
+  const inGroup = w => all.filter(m => m.when === w && (!m.archived || d.meds.includes(m.id)));
   let h = `<section class="block"><h2>Medications and supplements</h2>`;
-  if (!list.length) {
-    h += `<p class="hint">Add what you take once, then tick it off each day. Use your own names.</p>
-      <div class="chips">${MED_IDEAS.map(l => `<button class="chip add" data-act="suggest-med" data-label="${l}">+ ${l}</button>`).join('')}</div>${chips('meds', d.meds, 'tag')}`;
-    return h + '</section>';
+  if (!live.length) h += `<p class="hint">List what you take under morning, evening or as needed. After that, a whole group is one tap a day.</p>`;
+  for (const w of ['am', 'pm']) {
+    const items = inGroup(w), taken = items.filter(m => d.meds.includes(m.id)), n = items.length;
+    const full = n > 0 && taken.length === n, part = taken.length > 0 && !full, adding = ui.adding === `meds:${w}`;
+    const open = !n || part || adding || ui.medOpen.has(w);
+    h += `<div class="medgroup">`;
+    h += n ? `<button class="group-btn${full ? ' on' : ''}" aria-pressed="${full}" data-act="meds-group" data-when="${w}"><b>${WHEN[w]}</b><span>${full ? (n === 1 ? 'Taken' : `All ${n} taken`) : part ? `${taken.length} of ${n} taken. Tap to mark all` : (n === 1 ? 'Tap when taken' : `Tap when all ${n} are taken`)}</span></button>` : `<h3>${WHEN[w]}</h3>`;
+    if (open) h += `<div class="chips">${items.map(m => medChip(m, d)).join('')}${medAdd(w)}</div>`;
+    h += amountRows(taken, d);
+    if (n && !part && !adding) h += `<button class="link" data-act="meds-open" data-when="${w}" aria-expanded="${open}">${open ? 'Hide the list' : (full ? 'Skipped one? Open the list' : 'Open the list to add or untick')}</button>`;
+    h += `</div>`;
   }
-  h += `<p class="hint">Tick what you took.</p>${chips('meds', d.meds, 'tag')}`;
-  const y = getDay(addDays(ui.date, -1));
-  const live = y.meds.filter(id => list.some(m => m.id === id && !m.archived));
-  h += `<div class="row wrap">${!d.meds.length && live.length ? `<button class="btn small quiet" data-act="meds-same">Same as the day before</button>` : ''}
-    ${ui.changeForm ? '' : `<button class="btn small quiet" data-act="change-open">Note a dose change</button>`}</div>`;
-  if (ui.changeForm) {
-    h += `<form class="change-form" data-form="add-change"><label>Which one changed?<select name="med">${list.filter(m => !m.archived).map(m => `<option value="${m.id}">${esc(m.label)}</option>`).join('')}</select></label>
-      <label>What changed?<input name="note" placeholder="For example: started, stopped, 50 to 75" maxlength="60" autocomplete="off"></label>
-      <div class="row"><button class="btn small" type="submit">Save dose change</button><button type="button" class="link" data-act="change-close">Cancel</button></div></form>`;
+  const prn = inGroup('prn');
+  h += `<div class="medgroup"><h3>${WHEN.prn}</h3><div class="chips">${prn.map(m => medChip(m, d)).join('')}${medAdd('prn')}</div>${amountRows(prn.filter(m => d.meds.includes(m.id)), d)}</div>`;
+  if (live.length) {
+    if (!ui.changeForm) h += `<div class="row"><button class="btn small quiet" data-act="change-open">Note a lasting dose change</button></div>`;
+    else {
+      const opts = ['am', 'pm', 'prn'].map(w => { const ms = live.filter(m => m.when === w); return ms.length ? `<optgroup label="${WHEN[w]}">${ms.map(m => `<option value="${m.id}">${esc(m.label)}</option>`).join('')}</optgroup>` : ''; }).join('');
+      h += `<form class="change-form" data-form="add-change"><label>Which one changed?<select name="med">${opts}</select></label>
+        <label>What changed?<input name="note" placeholder="For example: started, stopped, 50 to 75" maxlength="60" autocomplete="off"></label>
+        <p class="hint">Use this when a prescription changes. For one that goes up and down from day to day, switch on "Amount varies" for it in Settings.</p>
+        <div class="row"><button class="btn small" type="submit">Save dose change</button><button type="button" class="link" data-act="change-close">Cancel</button></div></form>`;
+    }
   }
   if (d.changes.length) {
-    h += `<ul class="changes">${d.changes.map(c => { const m = list.find(x => x.id === c.medId); return `<li><span class="grow">Dose change: ${esc(m ? m.label : 'removed item')}${c.note ? `, ${esc(c.note)}` : ''}</span><button class="link" data-act="del-change" data-id="${c.id}">Remove</button></li>`; }).join('')}</ul>`;
+    h += `<ul class="changes">${d.changes.map(c => { const m = all.find(x => x.id === c.medId); return `<li><span class="grow">Dose change: ${esc(m ? m.label : 'removed item')}${c.note ? `, ${esc(c.note)}` : ''}</span><button class="link" data-act="del-change" data-id="${c.id}">Remove</button></li>`; }).join('')}</ul>`;
   }
   return h + '</section>';
 }
@@ -243,10 +271,20 @@ function listEditor(kind) {
     <form class="add-form" data-form="add-setting" data-kind="${kind}"><input name="label" placeholder="${LISTS[kind].ph}" maxlength="40" autocomplete="off" enterkeyhint="done" aria-label="${LISTS[kind].ph}"><button type="submit" class="btn small">Add</button></form></details>`;
 }
 
+function medEditor() {
+  const pick = (cur, attr) => `<select ${attr} aria-label="When you take it">${Object.entries(WHEN).map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  const rows = state.settings.meds.map(m => `<li class="med-row${m.archived ? ' off' : ''}"><input value="${esc(m.label)}" data-rename="meds" data-id="${m.id}" maxlength="40" aria-label="Name" autocomplete="off"><button class="link" data-act="archive" data-kind="meds" data-id="${m.id}">${m.archived ? 'Show' : 'Hide'}</button>
+    ${pick(m.when, `data-med-when="${m.id}"`)}<label class="check"><input type="checkbox" data-med-varies="${m.id}"${m.varies ? ' checked' : ''}>Amount varies</label></li>`).join('');
+  return `<details class="editor"><summary>${LISTS.meds.title}<span class="soft">${state.settings.meds.filter(i => !i.archived).length} showing</span></summary>
+    <p class="soft">Switch on "Amount varies" for anything you sometimes take more or less of. The daily screen then asks Less, Usual or More, and it is kept separate from dose changes.</p>
+    <ul>${rows}</ul>
+    <form class="add-form wrap" data-form="add-setting-med"><input name="label" placeholder="${LISTS.meds.ph}" maxlength="40" autocomplete="off" enterkeyhint="done" aria-label="${LISTS.meds.ph}">${pick('am', 'name="when"')}<button type="submit" class="btn small">Add</button></form></details>`;
+}
+
 function viewSettings() {
   let h = `<header class="page-head"><h1>Settings</h1></header>
     <section class="block plain"><h2>What you track</h2><p class="soft">Rename anything by typing over it. Hiding an item keeps its history and takes it off the daily screen.</p>
-    ${Object.keys(LISTS).map(listEditor).join('')}</section>`;
+    ${['feelings', 'symptoms', 'factors'].map(listEditor).join('')}${medEditor()}</section>`;
   if (demo) return h + `<section class="block plain"><h2>Sample data</h2><p class="soft">Changes made here are thrown away when you leave.</p><button class="btn" data-act="demo-off">Leave sample data</button></section>`;
   const last = state.meta.lastBackup, logged = Object.keys(state.days).length;
   h += `<section class="block plain"><h2>Your entries</h2>
@@ -295,7 +333,8 @@ function toCsv() {
   for (const r of S.rows) {
     const d = state.days[r.date];
     lines.push([r.date, r.mood == null ? '' : f1(r.mood), r.lo ?? '', r.hi ?? '', r.checkins, name('feelings', [...r.feelings]), FLOW[d.flow], d.sleepH ?? '', d.sleepQ ?? '', d.energy ?? '', d.stress ?? '',
-      name('symptoms', d.symptoms), name('factors', d.factors), name('meds', d.meds),
+      name('symptoms', d.symptoms), name('factors', d.factors),
+      d.meds.map(id => { const m = state.settings.meds.find(x => x.id === id); return m ? m.label + ({ '-1': ' (less)', 1: ' (more)' }[d.amt[id]] || '') : null; }).filter(Boolean).join('; '),
       d.changes.map(c => `${(state.settings.meds.find(m => m.id === c.medId) || {}).label || ''} ${c.note || ''}`.trim()).join('; '),
       [d.note, ...d.checkins.map(c => c.note)].filter(Boolean).join(' | ')].map(q).join(','));
   }
@@ -331,8 +370,18 @@ const actions = {
   'tag'(el) { mutDay(d => toggle(d[el.dataset.kind], el.dataset.id)); render(); },
   'add-item'(el) { ui.adding = el.dataset.kind; render(); },
   'cancel-add'() { ui.adding = null; render(); },
-  'suggest-med'(el) { const it = { id: uid(), label: el.dataset.label }; state.settings.meds.push(it); commit(); render(); },
-  'meds-same'() { const y = getDay(addDays(ui.date, -1)), ok = id => state.settings.meds.some(m => m.id === id && !m.archived); mutDay(d => { d.meds = y.meds.filter(ok); }); render(); },
+  'add-med'(el) { ui.adding = `meds:${el.dataset.when}`; render(); },
+  'meds-open'(el) { const w = el.dataset.when; if (ui.medOpen.has(w)) ui.medOpen.delete(w); else ui.medOpen.add(w); render(); },
+  'meds-group'(el) {
+    const ids = state.settings.meds.filter(m => m.when === el.dataset.when && !m.archived).map(m => m.id);
+    mutDay(d => {
+      if (ids.every(id => d.meds.includes(id))) { d.meds = d.meds.filter(id => !ids.includes(id)); ids.forEach(id => delete d.amt[id]); }
+      else ids.forEach(id => { if (!d.meds.includes(id)) d.meds.push(id); });
+    });
+    render();
+  },
+  'med-tag'(el) { const id = el.dataset.id; mutDay(d => { toggle(d.meds, id); if (!d.meds.includes(id)) delete d.amt[id]; }); render(); },
+  'med-amt'(el) { const id = el.dataset.id, v = Number(el.dataset.v); mutDay(d => { if (v) d.amt[id] = v; else delete d.amt[id]; }); render(); },
   'change-open'() { ui.changeForm = true; render(); },
   'change-close'() { ui.changeForm = false; render(); },
   'del-change'(el) { mutDay(d => { d.changes = d.changes.filter(c => c.id !== el.dataset.id); }); render(); },
@@ -360,6 +409,13 @@ function rerenderKeepingOpen() {
   render();
   document.querySelectorAll('details.editor').forEach((d, i) => { d.open = !!open[i]; });
 }
+function addMed(label, when) {
+  label = label.trim(); if (!label) return null;
+  const existing = state.settings.meds.find(i => i.label.toLowerCase() === label.toLowerCase());
+  if (existing) { existing.archived = false; existing.when = when; return existing; }
+  const it = { id: uid(), label, when, varies: false };
+  state.settings.meds.push(it); return it;
+}
 function addItem(kind, label) {
   label = label.trim(); if (!label) return null;
   const existing = state.settings[kind].find(i => i.label.toLowerCase() === label.toLowerCase());
@@ -380,6 +436,11 @@ document.addEventListener('submit', e => {
     const it = addItem(kind, data.get('label') || '');
     if (it) { if (kind === 'feelings') { if (!ui.draft.feelings.includes(it.id)) ui.draft.feelings.push(it.id); commit(); } else mutDay(d => { if (!d[kind].includes(it.id)) d[kind].push(it.id); }); }
     ui.adding = null; render();
+  } else if (form.dataset.form === 'add-med') { // stays open so a long list can be typed in one go
+    if (addMed(data.get('label') || '', form.dataset.when)) commit();
+    render();
+  } else if (form.dataset.form === 'add-setting-med') {
+    if (addMed(data.get('label') || '', data.get('when'))) { commit(); rerenderKeepingOpen(); }
   } else if (form.dataset.form === 'add-setting') {
     if (addItem(kind, data.get('label') || '')) { commit(); rerenderKeepingOpen(); }
   } else if (form.dataset.form === 'add-change') {
@@ -397,6 +458,10 @@ document.addEventListener('change', async e => {
   if (t.dataset.rename) {
     const it = state.settings[t.dataset.rename].find(i => i.id === t.dataset.id), v = t.value.trim();
     if (v) { it.label = v; commit(); toast('Renamed'); } else t.value = it.label;
+  } else if (t.dataset.medWhen) {
+    state.settings.meds.find(m => m.id === t.dataset.medWhen).when = t.value; commit(); toast('Moved');
+  } else if (t.dataset.medVaries) {
+    state.settings.meds.find(m => m.id === t.dataset.medVaries).varies = t.checked; commit();
   } else if (t.dataset.file === 'restore' && t.files[0]) {
     try {
       const next = normalise(JSON.parse(await t.files[0].text())), n = Object.keys(next.days).length;

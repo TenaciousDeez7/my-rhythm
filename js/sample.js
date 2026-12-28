@@ -8,13 +8,13 @@ export function sampleState() {
   const r = rng(7), gauss = () => (r() + r() + r() + r() - 2) / 0.58;
   const s = defaultState();
   const id = (list, label) => s.settings[list].find(x => x.label === label).id;
-  for (const l of ['Hormone therapy', 'Daily pill', 'Magnesium']) s.settings.meds.push({ id: uid(), label: l });
+  for (const [label, when, varies] of [['Hormone therapy', 'am', false], ['Morning tablet', 'am', true], ['Daily pill', 'pm', false], ['Magnesium', 'pm', false], ['Pain relief', 'prn', false]]) s.settings.meds.push({ id: uid(), label, when, varies });
   const meds = s.settings.meds.map(m => m.id);
   const today = todayStr(), span = 170, first = addDays(today, -span + 1);
   const starts = []; let d = 9;
   for (const gapLen of [27, 24, 34, 29, 37, 26]) { starts.push(d); d += gapLen; }
   const changeDay = 96;
-  let alcoholYesterday = false;
+  let alcoholYesterday = false, missedYesterday = false;
   for (let i = 0; i < span; i++) {
     const date = addDays(first, i), day = emptyDay();
     const next = starts.find(x => x > i), last = [...starts].reverse().find(x => x <= i);
@@ -26,8 +26,8 @@ export function sampleState() {
     day.sleepQ = Math.max(1, Math.min(5, Math.round(3 + (day.sleepH - 6.8) * 0.9 + gauss() * 0.5)));
     day.stress = Math.max(1, Math.min(5, Math.round((weekend ? 2 : 3.1) + gauss() * 0.9 + (pre ? 0.4 : 0))));
     const exercise = r() < 0.36, alcohol = r() < (weekend ? 0.35 : 0.1), headache = r() < (pre ? 0.3 : 0.08);
-    let mood = 3.55 + (pre ? -1.25 : 0) + 0.32 * (day.sleepH - 7) - 0.2 * (day.stress - 3) + (exercise ? 0.4 : 0)
-      + (alcoholYesterday ? -0.55 : 0) + (headache ? -0.4 : 0) + (i > changeDay ? 0.3 : 0) + gauss() * 0.35;
+    let mood = 3.55 + (pre ? -1.25 : 0) + 0.32 * (day.sleepH - 7) - 0.3 * (day.stress - 3) + (exercise ? 0.5 : 0)
+      + (alcoholYesterday ? -0.8 : 0) + (missedYesterday ? -1.1 : 0) + (headache ? -0.4 : 0) + (i > changeDay ? 0.3 : 0) + gauss() * 0.35;
     day.energy = Math.max(1, Math.min(5, Math.round(mood - 0.2 + gauss() * 0.5)));
     if (exercise) day.factors.push(id('factors', 'Exercise'));
     if (alcohol) day.factors.push(id('factors', 'Alcohol'));
@@ -38,7 +38,11 @@ export function sampleState() {
     if (r() < 0.18) day.symptoms.push(id('symptoms', 'Hot flashes'));
     if (pre && r() < 0.5) day.symptoms.push(id('symptoms', 'Bloating'));
     if (since != null && since < 2) day.symptoms.push(id('symptoms', 'Cramps'));
-    day.meds = meds.filter(() => r() < 0.94);
+    const eveningMissed = r() < 0.1;
+    day.meds = [meds[0], meds[1]].filter(() => r() < 0.97);
+    if (!eveningMissed) day.meds.push(meds[2], meds[3]);
+    if (headache || (since != null && since < 2 && r() < 0.6)) day.meds.push(meds[4]);
+    if (day.meds.includes(meds[1])) { const x = r(); if (x < 0.12) { day.amt[meds[1]] = -1; mood -= 0.7; } else if (x < 0.2) day.amt[meds[1]] = 1; }
     if (i === changeDay) day.changes.push({ id: uid(), medId: meds[0], note: 'dose raised' });
     const count = r() < 0.2 ? 0 : (r() < 0.5 ? 1 : 2);
     for (let k = 0; k < count; k++) {
@@ -50,7 +54,7 @@ export function sampleState() {
       else { pick('Calm', 0.5); pick('Content', 0.5); pick('Happy', 0.4); pick('Energised', 0.3); }
       day.checkins.push({ id: uid(), t: k === 0 ? '08:30' : '19:15', mood: m, feelings: fs, note: '' });
     }
-    alcoholYesterday = alcohol;
+    alcoholYesterday = alcohol; missedYesterday = eveningMissed;
     s.days[date] = day;
   }
   s.meta.created = first;

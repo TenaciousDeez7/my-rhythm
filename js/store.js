@@ -28,7 +28,7 @@ export function defaultState() {
 }
 
 export const emptyDay = () => ({ flow: 0, sleepH: null, sleepQ: null, energy: null, stress: null,
-  symptoms: [], factors: [], meds: [], changes: [], note: '', checkins: [] });
+  symptoms: [], factors: [], meds: [], amt: {}, changes: [], note: '', checkins: [] });
 
 export function dayHasContent(d) {
   return !!(d && (d.checkins.length || d.flow || d.sleepH != null || d.sleepQ || d.energy || d.stress ||
@@ -40,6 +40,8 @@ export function normalise(s) {
   const base = defaultState();
   if (!s || typeof s !== 'object' || typeof s.days !== 'object' || !s.settings) throw new Error('Not a My Rhythm backup');
   for (const k of ['feelings', 'symptoms', 'factors', 'meds']) if (!Array.isArray(s.settings[k])) s.settings[k] = base.settings[k];
+  // Each medication belongs to a time of day: am, pm, or prn (as needed).
+  for (const m of s.settings.meds) if (!['am', 'pm', 'prn'].includes(m.when)) m.when = 'am';
   s.meta = { ...base.meta, ...(s.meta || {}) };
   for (const date of Object.keys(s.days)) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { delete s.days[date]; continue; }

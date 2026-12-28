@@ -22,7 +22,8 @@ function pearson(xs, ys) {
   const r = sxy / Math.sqrt(sxx * syy);
   return { r, t: Math.abs(r) >= 1 ? 9 * Math.sign(r) : r * Math.sqrt((n - 2) / (1 - r * r)), n };
 }
-const confOf = t => { const a = Math.abs(t); return a >= 3 ? 'strong' : a >= 2 ? 'likely' : a >= 1.3 ? 'hint' : null; };
+// The app runs dozens of comparisons, so the bar is set high to keep chance findings rare.
+const confOf = t => { const a = Math.abs(t); return a >= 3.5 ? 'strong' : a >= 2.6 ? 'likely' : a >= 2 ? 'hint' : null; };
 const MIN_GROUP = 4, MIN_DIFF = 0.3;
 
 // Keep acronyms such as HRT as typed; lower-case ordinary words mid-sentence.
@@ -51,7 +52,7 @@ export function buildSeries(state) {
       sleepH: d.sleepH ?? null, sleepQ: d.sleepQ ?? null, energy: d.energy ?? null, stress: d.stress ?? null,
       flow: d.flow || 0,
       symptoms: new Set(d.symptoms || []), factors: new Set(d.factors || []), meds: new Set(d.meds || []),
-      feelings, changes: d.changes || [],
+      feelings, changes: d.changes || [], amt: d.amt || {},
     });
   }
   const starts = periodStarts(rows);
@@ -214,7 +215,7 @@ function scaleFinding(S, key, name, out) {
 function tagFindings(S, state, out) {
   const found = [];
   const logged = S.rows.filter(r => r.mood != null);
-  for (const group of ['symptoms', 'factors', 'meds']) {
+  for (const group of ['symptoms', 'factors']) {
     for (const it of state.settings[group]) {
       const used = S.rows.filter(r => r[group].has(it.id));
       if (!used.length) continue;
@@ -230,24 +231,97 @@ function tagFindings(S, state, out) {
       cands.sort((x, y) => Math.abs(y.w.t) - Math.abs(x.w.t));
       const c = cands[0], w = c.w, conf = confOf(w.t);
       if (!conf || Math.abs(w.diff) < MIN_DIFF) { out.noLink.push(it.label); continue; }
-      const name = mid(it.label), mostly = group === 'meds' && withR.length / logged.length > 0.7;
-      let sentence, aLabel, bLabel, a = w.ma, b = w.mb, tw = w;
-      if (mostly) { // taken most days, so the story is the days without
-        tw = { ma: w.mb, mb: w.ma, na: w.nb, nb: w.na, diff: -w.diff };
-        sentence = `On the ${tw.na} days without ${name} logged, your mood averaged ${gap(tw)} ${pairNums(tw)}.`;
-        aLabel = `Days without ${name}`; bLabel = `Days with ${name}`; a = tw.ma; b = tw.mb;
-      } else if (c.lag === 1) {
+      const name = mid(it.label);
+      let sentence, aLabel, bLabel;
+      if (c.lag === 1) {
         sentence = `The day after ${name}, your mood averages ${gap(w)} ${pairNums(w)}.`;
         aLabel = `Day after ${name}`; bLabel = 'Other days';
       } else {
-        sentence = group === 'meds' ? `On days you took ${name}, your mood averages ${gap(w)} ${pairNums(w)}.`
-          : `Your mood averages ${gap(w)} on days you logged ${name} ${pairNums(w)}.`;
+        sentence = `Your mood averages ${gap(w)} on days you logged ${name} ${pairNums(w)}.`;
         aLabel = `Days with ${name}`; bLabel = `Days without`;
       }
       sentence += overlapNote(S, c.a, c.b, w.diff);
       found.push({ id: `${group}-${it.id}`, conf, score: Math.abs(w.t), days: w.na + w.nb, sentence,
-        detail: group === 'symptoms' ? 'A symptom and a low mood on the same day can share a cause, so read this as "these travel together".' : (group === 'meds' ? 'Missed doses and hard days can go together for other reasons, so treat this as something to raise with your prescriber, not a verdict.' : ''),
-        chart: pairChart(aLabel, bLabel, a, b), table: pairTable(aLabel, bLabel, tw) });
+        detail: group === 'symptoms' ? 'A symptom and a low mood on the same day can share a cause, so read this as "these travel together".' : '',
+        chart: pairChart(aLabel, bLabel, w.ma, w.mb), table: pairTable(aLabel, bLabel, w) });
+    }
+  }
+  return found;
+}
+
+const MED_NOTE = 'Missed doses and hard days can go together for other reasons, so treat this as something to raise with your prescriber, not a verdict.';
+
+// Medications: missed morning or evening groups, single items, as-needed items, and amounts that vary.
+function medFindings(S, state, out) {
+  const found = [], meds = state.settings.meds, hasMood = r => r && r.mood != null;
+  if (!meds.length) return found;
+  const span = new Map(); // first and last day each item was ticked
+  for (const r of S.rows) for (const id of r.meds) { const sp = span.get(id); if (sp) sp[1] = r.n; else span.set(id, [r.n, r.n]); }
+  const due = (m, n) => { const sp = span.get(m.id); return !!sp && n >= sp[0] && (!m.archived || n <= sp[1]); };
+  const next = rs => rs.map(r => S.byN.get(r.n + 1)).filter(hasMood);
+  const sig = rs => rs.map(r => r.n).join(',');
+  const seen = new Set();
+  // a = the unusual days, b = the comparison days; tries the same day and, if asked, the day after
+  const test = (a, b, lagToo) => {
+    const cands = [];
+    const a0 = a.filter(hasMood), b0 = b.filter(hasMood);
+    if (a0.length >= MIN_GROUP && b0.length >= MIN_GROUP) cands.push({ lag: 0, a: a0, b: b0, w: welch(moods(a0), moods(b0)) });
+    if (lagToo) { const a1 = next(a), b1 = next(b); if (a1.length >= MIN_GROUP && b1.length >= MIN_GROUP) cands.push({ lag: 1, a: a1, b: b1, w: welch(moods(a1), moods(b1)) }); }
+    cands.sort((x, y) => Math.abs(y.w.t) - Math.abs(x.w.t));
+    return cands[0] || null;
+  };
+  const report = (id, name, c, same, after, aLabel, bLabel, detail = MED_NOTE) => {
+    if (!c) { out.gathering.push(name); return; }
+    const conf = confOf(c.w.t);
+    if (!conf || Math.abs(c.w.diff) < MIN_DIFF) { out.noLink.push(name); return; }
+    found.push({ id, conf, score: Math.abs(c.w.t), days: c.w.na + c.w.nb,
+      sentence: `${c.lag ? after(c.w) : same(c.w)}${overlapNote(S, c.a, c.b, c.w.diff)}`, detail,
+      chart: pairChart(c.lag ? `Day after: ${aLabel}` : aLabel, c.lag ? 'Other days' : bLabel, c.w.ma, c.w.mb),
+      table: pairTable(c.lag ? `Day after: ${aLabel}` : aLabel, c.lag ? 'Other days' : bLabel, c.w) });
+  };
+
+  for (const [when, word] of [['am', 'morning'], ['pm', 'evening']]) {
+    const members = meds.filter(m => m.when === when);
+    if (members.length >= 2) {
+      const missed = [], full = [];
+      for (const r of S.rows) { const exp = members.filter(m => due(m, r.n)); if (exp.length) (exp.some(m => !r.meds.has(m.id)) ? missed : full).push(r); }
+      if (missed.length) {
+        seen.add(sig(missed));
+        report(`meds-${when}`, `Missed ${word} medications`, test(missed, full, true),
+          w => `On the ${w.na} days you missed some of your ${word} medications, your mood averaged ${gap(w)} ${pairNums(w)}.`,
+          w => `The day after missing some of your ${word} medications, your mood averages ${gap(w)} ${pairNums(w)}.`,
+          `Missed ${word} medications`, `Took them all`);
+      }
+    }
+    for (const m of members) {
+      const rows = S.rows.filter(r => due(m, r.n)), without = rows.filter(r => !r.meds.has(m.id)), withR = rows.filter(r => r.meds.has(m.id));
+      if (!without.length || seen.has(sig(without))) continue; // never missed, or already covered by its group
+      const name = mid(m.label);
+      report(`meds-${m.id}`, `Missed ${name}`, test(without, withR, true),
+        w => `On the ${w.na} days without ${name}, your mood averaged ${gap(w)} ${pairNums(w)}.`,
+        w => `The day after a day without ${name}, your mood averages ${gap(w)} ${pairNums(w)}.`,
+        `Days without ${name}`, `Days with ${name}`);
+    }
+  }
+  for (const m of meds.filter(x => x.when === 'prn')) {
+    const withR = S.rows.filter(r => r.meds.has(m.id)), without = S.rows.filter(r => !r.meds.has(m.id));
+    if (!withR.length) continue;
+    const name = mid(m.label);
+    report(`meds-${m.id}`, m.label, test(withR, without, true),
+      w => `On days you took ${name}, your mood averages ${gap(w)} ${pairNums(w)}.`,
+      w => `The day after taking ${name}, your mood averages ${gap(w)} ${pairNums(w)}.`,
+      `Days with ${name}`, `Days without`,
+      'Something taken as needed is often taken because the day is already hard, so a lower mood here does not mean it made things worse.');
+  }
+  for (const m of meds.filter(x => x.varies)) {
+    const taken = S.rows.filter(r => r.meds.has(m.id)), usual = taken.filter(r => !r.amt[m.id]), name = mid(m.label);
+    for (const [k, word] of [[-1, 'less'], [1, 'more']]) {
+      const rows = taken.filter(r => r.amt[m.id] === k);
+      if (!rows.length) continue;
+      report(`amt-${m.id}-${word}`, `${m.label} (${word} than usual)`, test(rows, usual, false),
+        w => `On days you took ${word} ${name} than usual, your mood averages ${gap(w)} ${pairNums(w)}.`, null,
+        `${word.charAt(0).toUpperCase() + word.slice(1)} than usual`, 'Usual amount',
+        'Days on your usual amount are the comparison. If you pick a smaller or larger amount because of how the day is already going, that shows up here too.');
     }
   }
   return found;
@@ -341,6 +415,7 @@ export function analyse(state) {
   add(scaleFinding(S, 'stress', 'Stress', out));
   add(scaleFinding(S, 'energy', 'Energy', out));
   tagFindings(S, state, out).forEach(add);
+  medFindings(S, state, out).forEach(add);
   add(weekdayFinding(S, out));
   changeFindings(S, state).forEach(add);
   add(rhythmFinding(S));
