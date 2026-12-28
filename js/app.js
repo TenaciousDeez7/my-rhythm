@@ -5,7 +5,7 @@ import { drawChart, trendChart, wireCharts } from './charts.js';
 import { sampleState } from './sample.js';
 import { parseHealth, mergeHealth, describeImport } from './health.js';
 
-const VERSION = '1.2';
+const VERSION = '1.3';
 const MOOD_WORD = ['', 'Rough', 'Low', 'Okay', 'Good', 'Great'];
 const FLOW = ['None', 'Spotting', 'Light', 'Medium', 'Heavy'];
 const LISTS = {
@@ -162,19 +162,25 @@ function medsBlock(d) {
   return h + '</section>';
 }
 
-function watchBlock(d, S) {
-  const w = d.watch; if (!w) return '';
-  const row = S.byN.get(toNum(ui.date)), dev = row && row.w.tempDev, facts = [];
-  if (w.sleepH != null) facts.push(['Asleep', hm(w.sleepH)]);
+const factTiles = facts => `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+// Sleep detail from the watch sits inside the sleep section.
+function sleepFacts(w) {
+  const facts = [];
   if (w.deepH != null) facts.push(['Deep sleep', hm(w.deepH)]);
   if (w.remH != null) facts.push(['REM sleep', hm(w.remH)]);
   if (w.awakeH != null) facts.push(['Awake in the night', hm(w.awakeH)]);
+  return facts.length ? factTiles(facts) : '';
+}
+// Heart and activity readings get a section of their own, away from sleep.
+function bodyBlock(d, S) {
+  const w = d.watch; if (!w) return '';
+  const row = S.byN.get(toNum(ui.date)), dev = row && row.w.tempDev, facts = [];
   if (w.rhr != null) facts.push(['Resting heart rate', `${w.rhr} bpm`]);
   if (w.hrv != null) facts.push(['Heart rate variability', `${w.hrv} ms`]);
   if (w.temp != null) facts.push(['Wrist temperature', dev != null ? `${Math.abs(dev).toFixed(1)}° ${dev >= 0 ? 'above' : 'below'} your usual` : `${w.temp.toFixed(1)}°${w.tempUnit || ''}`]);
   if (w.exMin != null) facts.push(['Exercise', `${w.exMin} min`]);
   if (w.steps != null) facts.push(['Steps', w.steps.toLocaleString()]);
-  return facts.length ? `<section class="block"><h2>From your watch</h2><dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></section>` : '';
+  return facts.length ? `<section class="block"><h2>Heart and activity</h2><p class="hint">From your watch.</p>${factTiles(facts)}</section>` : '';
 }
 
 function viewToday() {
@@ -191,11 +197,12 @@ function viewToday() {
     <section class="block"><h2>${isToday ? 'Last night’s sleep' : 'Sleep the night before'}</h2>
       <div class="stepper"><button data-act="sleep" data-k="-0.5" aria-label="Half an hour less">&minus;</button><output>${d.sleepH != null ? hours(d.sleepH) : (watch.sleepH != null ? hm(watch.sleepH) : 'Not logged')}</output><button data-act="sleep" data-k="0.5" aria-label="Half an hour more">+</button>${d.sleepH == null ? '' : `<button class="link" data-act="sleep-clear">${watch.sleepH != null ? 'Use watch value' : 'Clear'}</button>`}</div>
       ${d.sleepH == null && watch.sleepH != null ? '<p class="hint">Filled in from your watch. Use the buttons if it got the night wrong.</p>' : ''}
+      ${sleepFacts(watch)}
       ${scale('sleepQ', 'Quality', d.sleepQ, 'poor', 'great')}</section>
-    ${watchBlock(d, S)}
     <section class="block"><h2>Energy and stress</h2>${scale('energy', 'Energy', d.energy, 'drained', 'full')}${scale('stress', 'Stress', d.stress, 'calm', 'maxed out')}</section>
     <section class="block"><h2>Body</h2>${chips('symptoms', d.symptoms, 'tag')}</section>
     <section class="block"><h2>${isToday ? 'Today included' : 'The day included'}</h2>${chips('factors', d.factors, 'tag')}</section>
+    ${bodyBlock(d, S)}
     ${medsBlock(d)}
     <section class="block"><h2>Note for the day</h2><textarea data-day="note" rows="3" maxlength="1000" placeholder="Anything worth remembering" aria-label="Note for the day">${esc(d.note)}</textarea></section>
     <p class="foot">Everything saves as you tap.</p>`;

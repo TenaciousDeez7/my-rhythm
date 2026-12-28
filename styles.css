@@ -204,3 +204,5 @@ input[type=checkbox] { width: 22px; height: 22px; min-height: 0; padding: 0; fle
 .howto li { margin-bottom: 10px; }
 code { font: 13.5px ui-monospace, Menlo, monospace; background: var(--wool); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
 .block .stepper + .hint { margin: -6px 0 12px; }
+
+.block .facts + .scale { margin-top: 16px; }
